@@ -440,8 +440,13 @@ describe("REG-002: net loss (differenza<=0) with a pre-existing unconsumed CF en
     // supplied CF entry, so it must pass through untouched.
     expect(report.bucketB!.plusvalenze).toBe(0);
     expect(report.bucketB!.minusvalenze).toBe(300);
+    // bucketB.carryForwardEntriesRemaining must agree with
+    // quadroRT.carryForwardRiportato below: both the untouched prior entry
+    // AND this year's own new 300 EUR loss belong in the forward-looking
+    // balance.
     expect(report.bucketB!.carryForwardEntriesRemaining).toEqual([
       { annoOrigine: 2023, importo: 200 },
+      { annoOrigine: 2024, importo: 300 },
     ]);
 
     expect(report.dichiarazione!.quadroRT.carryForwardApplied).toEqual([]);
@@ -449,6 +454,9 @@ describe("REG-002: net loss (differenza<=0) with a pre-existing unconsumed CF en
       { annoOrigine: 2023, importo: 200 },
       { annoOrigine: 2024, importo: 300 },
     ]);
+    expect(report.bucketB!.carryForwardEntriesRemaining).toEqual(
+      report.dichiarazione!.quadroRT.carryForwardRiportato,
+    );
     expect(report.dichiarazione!.quadroRT.imponibileNetto).toBe(0);
     expect(report.dichiarazione!.quadroRT.imposta).toBe(0);
   });

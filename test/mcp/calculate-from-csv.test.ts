@@ -169,15 +169,19 @@ describe("TC-240: calculate_from_csv — carryForward correctly offsets Bucket A
 
     // Both calls hit a genuine loss (bucketB): carryForward only changes
     // what's still available/remaining going forward, not this year's own
-    // realized loss — so netResult stays identical, while
-    // carryForwardEntriesRemaining reflects the supplied entry only when
-    // it was actually passed in.
+    // realized loss — so netResult stays identical. carryForwardEntriesRemaining
+    // always includes this year's own uncovered 304 EUR loss (2024), and
+    // additionally the supplied 2023 entry's untouched residual when one was
+    // passed in — there's no gain in either call to consume it against.
     expect(bodyWithout.report.bucketB.netResult).toBe(
       bodyWith.report.bucketB.netResult,
     );
-    expect(bodyWithout.report.bucketB.carryForwardEntriesRemaining).toEqual([]);
+    expect(bodyWithout.report.bucketB.carryForwardEntriesRemaining).toEqual([
+      { annoOrigine: 2024, importo: 304 },
+    ]);
     expect(bodyWith.report.bucketB.carryForwardEntriesRemaining).toEqual([
       { annoOrigine: 2023, importo: 50 },
+      { annoOrigine: 2024, importo: 304 },
     ]);
   });
 });
@@ -195,18 +199,24 @@ describe("TC-241: calculate_from_csv — carryForward omitted on a retry silentl
     const firstBody = textBody(first);
     expect(firstBody.report.bucketB.carryForwardEntriesRemaining).toEqual([
       { annoOrigine: 2023, importo: 50 },
+      { annoOrigine: 2024, importo: 304 },
     ]);
 
-    // Retry "forgets" carryForward on purpose (this tool is fully
-    // stateless — see docs/prd/19-mcp-server-extensions.md) — a caller must
-    // resend it every time, or it's silently lost, as asserted here.
+    // Retry "forgets" the SUPPLIED carryForward entry on purpose (this tool
+    // is fully stateless — see docs/prd/19-mcp-server-extensions.md) — a
+    // caller must resend it every time, or the supplied 2023 entry is
+    // silently lost, as asserted here. This year's OWN 2024 loss is
+    // unaffected by that and still correctly reported either way — it
+    // isn't part of what the caller "forgot" to resupply.
     const retry = await handleCalculateFromCsv(
       { csv, method: "LIFO" },
       undefined,
       mockHttp,
     );
     const retryBody = textBody(retry);
-    expect(retryBody.report.bucketB.carryForwardEntriesRemaining).toEqual([]);
+    expect(retryBody.report.bucketB.carryForwardEntriesRemaining).toEqual([
+      { annoOrigine: 2024, importo: 304 },
+    ]);
   });
 });
 
