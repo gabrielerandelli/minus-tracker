@@ -9,6 +9,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **`bucketB.carryForwardEntriesRemaining` silently dropped the current tax year's own new,
+  uncovered Bucket B loss.** `Calculator.calculateGains()` (`src/calculator/index.ts`) built
+  `bucketBReport.carryForwardEntriesRemaining` by iterating only over the caller-supplied
+  `options.carryForward` entries. When the current tax year itself produced a new Bucket B loss
+  not fully covered by those supplied entries (`bNetResult < 0`), that loss was correctly
+  reflected in the aggregate `bucketB.carryForwardRemaining` figure but was never added as its
+  own entry to `carryForwardEntriesRemaining` — directly contradicting that field's documented
+  contract ("what a caller should feed back in as `carryForward` for next year's calculation",
+  per `src/types.ts`) and disagreeing with the sibling field
+  `report.dichiarazione.quadroRT.carryForwardRiportato`, which already built this entry
+  correctly via `buildQuadroRT` (`src/dichiarazione/engine.ts`). A caller following the
+  documented "feed `carryForwardEntriesRemaining` back in next year" pattern would silently lose
+  this year's own realized loss from the 4-year carry-forward window entirely (Art. 68 co.5
+  TUIR). Fixed by appending `{ annoOrigine: taxYear, importo: carryForwardRemaining }` to
+  `carryForwardEntriesRemaining` whenever `bNetResult < 0`, mirroring `buildQuadroRT`'s existing,
+  already-correct handling of the identical condition — same shape, appended after the
+  per-supplied-entry loop so ordering stays oldest-first. No public API changed (`DEGIROParser`,
+  `Calculator.calculateGains('LIFO'|'FIFO')`, `IBKRParser`, `Classifier` are all unchanged). New
+  regression test in `test/TC-122b.test.ts`; `test/dichiarazione.test.ts`,
+  `test/mcp/calculate-from-csv.test.ts`, and `test/mcp/calculate-gains.test.ts` updated to assert
+  the now-correct, internally-consistent values.
+
 - **`IBKRParser` silently doubled (or otherwise mis-netted) foreign withholding tax when the
   broker corrected or reversed a previously-withheld amount.** `parseWithholdingRow()`
   (`src/parser/ibkr.ts`), which turns `Withholding Tax`-section rows of an IBKR Activity Flex

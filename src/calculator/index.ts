@@ -568,6 +568,16 @@ export class Calculator {
       // diverge for the same underlying result.
       const bNetResult = roundHalfUp(remaining);
       const carryForwardRemaining = roundHalfUp(Math.max(0, -bNetResult));
+      if (bNetResult < 0) {
+        // This year's own new loss, not covered by any supplied
+        // carryForward entry — mirrors buildQuadroRT's identical
+        // `netResult < 0` branch (src/dichiarazione/engine.ts), appended
+        // after the per-entry loop above so ordering stays oldest-first.
+        carryForwardEntriesRemaining.push({
+          annoOrigine: taxYear,
+          importo: carryForwardRemaining,
+        });
+      }
 
       const bucketBReport: BucketBReport = {
         plusvalenze: bPlusvalenze,

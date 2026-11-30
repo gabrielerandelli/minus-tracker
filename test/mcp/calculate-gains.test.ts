@@ -136,7 +136,14 @@ describe("TC-113: calculate_gains — full pipeline output includes bucketA/B/di
       minusvalenze: 300,
       carryForwardApplied: 0,
       carryForwardRemaining: 300,
-      carryForwardEntriesRemaining: [{ annoOrigine: 2023, importo: 100 }],
+      // The pre-existing 2023/100 CF entry is un-expired and unconsumed
+      // (this year is itself a net loss, nothing to apply it against), and
+      // this year's own new 300 loss joins it — mirroring
+      // dichiarazione.quadroRT.carryForwardRiportato below.
+      carryForwardEntriesRemaining: [
+        { annoOrigine: 2023, importo: 100 },
+        { annoOrigine: 2024, importo: 300 },
+      ],
       netResult: -300,
     });
 
