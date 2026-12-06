@@ -8,6 +8,7 @@ import {
 import { WarningEntry, warningToEnglish } from "./warnings.js";
 import { checkCsvValidity } from "./validity.js";
 import { parseNumericField } from "./numeric.js";
+import { isValidCalendarDate } from "./date-utils.js";
 import {
   allocateWithholding,
   WithholdingJoinCandidate,
@@ -48,12 +49,24 @@ interface WithholdingCandidate {
   row: number;
 }
 
+const DEGIRO_DATE_RE = /^(\d{2})-(\d{2})-(\d{4})$/;
+
 /**
- * Convert a DEGIRO date "DD-MM-YYYY" to ISO format "YYYY-MM-DD".
+ * Convert a DEGIRO date "DD-MM-YYYY" to ISO format "YYYY-MM-DD", or `null`
+ * if the cell is blank, not shaped like DD-MM-YYYY, or shaped right but not
+ * a real calendar date (e.g. day 32, month 13, Feb 30). A blank cell used
+ * to produce the literal string "undefined-undefined-" with no validation;
+ * see date-utils.ts for why a shape-only check isn't enough either.
  */
-function parseDate(ddmmyyyy: string): string {
-  const [dd, mm, yyyy] = ddmmyyyy.split("-");
-  return `${yyyy}-${mm}-${dd}`;
+function parseDate(ddmmyyyy: string): string | null {
+  const match = DEGIRO_DATE_RE.exec(ddmmyyyy);
+  if (!match) return null;
+  const [, ddStr, mmStr, yyyyStr] = match;
+  const dd = Number(ddStr);
+  const mm = Number(mmStr);
+  const yyyy = Number(yyyyStr);
+  if (!isValidCalendarDate(yyyy, mm, dd)) return null;
+  return `${yyyyStr}-${mmStr}-${ddStr}`;
 }
 
 /**
@@ -79,7 +92,8 @@ export class DEGIROParser implements Parser {
    * @throws {ParseError} code `"INVALID_CSV"` — malformed CSV or binary content.
    * @throws {ParseError} code `"MISSING_COLUMN"` (+ `columnName`) — required column absent.
    *
-   * Rows with missing ISIN, unsupported currency, zero quantity, or no ECB rate within
+   * Rows with missing ISIN, unsupported currency, zero quantity, an invalid/malformed
+   * `Date` (blank, not DD-MM-YYYY, or not a real calendar date), or no ECB rate within
    * 5 calendar days (see lookupRate's MAX_LOOKBACK_DAYS in src/rates/index.ts) are
    * skipped silently. Inspect `parser.warnings` for details.
    */
@@ -145,13 +159,22 @@ export class DEGIROParser implements Parser {
         if (isTaxKeyword || isIncomeKeyword) {
           const rawLocalValue = parseNumericField(get("Local value"));
           const localValue = isNaN(rawLocalValue) ? 0 : rawLocalValue;
-          const isoDate = parseDate(get("Date"));
+          const rawDate = get("Date");
+          const isoDate = parseDate(rawDate);
 
           if (isTaxKeyword && localValue < 0) {
             if (!isin) {
               this._warningEntries.push({
                 code: "MISSING_ISIN_INCOME",
                 row: rowIndex,
+              });
+              continue;
+            }
+            if (isoDate === null) {
+              this._warningEntries.push({
+                code: "INVALID_DATE_INCOME",
+                row: rowIndex,
+                value: rawDate,
               });
               continue;
             }
@@ -170,6 +193,14 @@ export class DEGIROParser implements Parser {
               this._warningEntries.push({
                 code: "MISSING_ISIN_INCOME",
                 row: rowIndex,
+              });
+              continue;
+            }
+            if (isoDate === null) {
+              this._warningEntries.push({
+                code: "INVALID_DATE_INCOME",
+                row: rowIndex,
+                value: rawDate,
               });
               continue;
             }
@@ -210,7 +241,16 @@ export class DEGIROParser implements Parser {
       const quantity = Math.abs(rawQty);
 
       // --- Date ---
-      const isoDate = parseDate(get("Date"));
+      const rawDate = get("Date");
+      const isoDate = parseDate(rawDate);
+      if (isoDate === null) {
+        this._warningEntries.push({
+          code: "INVALID_DATE",
+          row: rowIndex,
+          value: rawDate,
+        });
+        continue;
+      }
 
       // --- Currency & FX ---
       const currency = get("Local value currency");

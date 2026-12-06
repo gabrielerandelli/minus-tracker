@@ -8,9 +8,9 @@ Export from **Activity → Transactions** (NOT the Account Statement) in your DE
 
 Supported currencies: **EUR** (no conversion), **USD**, **GBP**, **CHF** (bundled ECB historical rates, 2019–present).
 
-Dates in the DEGIRO export are in `DD-MM-YYYY` format; the parser converts them to ISO automatically.
+Dates in the DEGIRO export are in `DD-MM-YYYY` format; the parser converts them to ISO automatically. A `Date` cell that is blank, not shaped like `DD-MM-YYYY`, or shaped right but not a real calendar date (e.g. `31-02-2024`) is skipped with an `INVALID_DATE` warning (or `INVALID_DATE_INCOME` on a dividend/coupon/tax income row), same as a missing ISIN below — the row is dropped rather than kept with a corrupted date.
 
-Rows with a missing ISIN, unsupported currency, or no ECB rate within 3 trading days of the trade date are skipped with a warning (not an error) — run `validate` to inspect them before calculating.
+Rows with a missing ISIN, unsupported currency, an invalid date, or no ECB rate within 3 trading days of the trade date are skipped with a warning (not an error) — run `validate` to inspect them before calculating.
 
 Numeric columns (`Quantity`, `Price`, `Local value`, `Transaction costs`) may use a thousands-separator comma (e.g. `2,500`), which some spreadsheet software adds when re-saving a CSV — the parser normalizes these correctly rather than misreading them.
 
@@ -44,12 +44,18 @@ The downloaded file has all enabled sections concatenated into one CSV — that'
 GBP, CHF). The broker (DEGIRO/IBKR) is auto-detected from the file's contents; use
 `--broker ibkr` to force it explicitly.
 
-Trades rows with a missing ISIN, zero quantity, unsupported currency, no ECB rate within 3
-trading days of the trade date, or a `Buy/Sell` value other than exactly `BUY` or `SELL` are
-skipped with a warning (not an error), same as DEGIRO — run `validate` to inspect them before
-calculating. As with DEGIRO's `Transaction costs currency`, a **blank** `IBCommissionCurrency`
-cell on a row with a non-zero `IBCommission` does not skip the row: the commission is assumed to
-be in the trade's own `CurrencyPrimary`, flagged with a `FEE_CURRENCY_ASSUMED` warning.
+Trades rows with a missing ISIN, zero quantity, unsupported currency, an invalid `TradeDate`,
+no ECB rate within 3 trading days of the trade date, or a `Buy/Sell` value other than exactly
+`BUY` or `SELL` are skipped with a warning (not an error), same as DEGIRO — run `validate` to
+inspect them before calculating. As with DEGIRO's `Transaction costs currency`, a **blank**
+`IBCommissionCurrency` cell on a row with a non-zero `IBCommission` does not skip the row: the
+commission is assumed to be in the trade's own `CurrencyPrimary`, flagged with a
+`FEE_CURRENCY_ASSUMED` warning.
+
+A `TradeDate` (in `Trades`) or `Date` (in `Dividends`/`Withholding Tax`/`Interest`) cell that is
+blank, not exactly 8 digits, or 8 digits but not a real calendar date (e.g. `20241301`,
+`20240230`) is skipped with an `INVALID_DATE` warning naming the section and row — the row is
+dropped rather than kept with a corrupted date, same treatment as a missing ISIN.
 
 Numeric columns (`Quantity`, `TradePrice`, `IBCommission`, and `Amount` in the `Dividends`/
 `Withholding Tax`/`Interest` sections) may use a thousands-separator comma (e.g. `2,500`), which
