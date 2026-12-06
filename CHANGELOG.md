@@ -9,6 +9,40 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A blank or malformed `Date`/`TradeDate` cell could silently zero out an entire tax report
+  with no error and no warning.** `src/types.ts` documents `Transaction.date`/`IncomeRow.date`
+  as `string; // ISO date YYYY-MM-DD` — `Calculator.calculateGains()` relies on that contract by
+  inferring the tax year via `parseInt(t.date.slice(0, 4), 10)` on every SELL transaction's date,
+  and scoping the final report via `parseInt(lot.sellDate.slice(0, 4), 10) === taxYear`. Both
+  parsers' date-conversion helpers built this string with no validation at all: DEGIROParser's
+  `parseDate()` did `` const [dd, mm, yyyy] = ddmmyyyy.split("-"); return `${yyyy}-${mm}-${dd}`; ``,
+  so a blank `Date` cell produced the literal string `"undefined-undefined-"`; IBKRParser's
+  `ibkrDate()` did `` `${yyyymmdd.slice(0,4)}-${yyyymmdd.slice(4,6)}-${yyyymmdd.slice(6,8)}` ``,
+  so a blank `TradeDate`/`Date` cell produced the literal string `"--"`. Either garbage string
+  made `parseInt(...)` return `NaN` for the tax year, and since `NaN === NaN` is always `false`
+  in JS, the tax-year scoping filter silently dropped **every** lot in the report — not just the
+  malformed row's — with `report.plusvalenze`/`report.minusvalenze` both coming back `0` and no
+  warning raised, exactly as if nothing had been bought or sold at all. This is unlike how both
+  parsers already treat a blank ISIN (a dedicated `MISSING_ISIN`/`MISSING_ISIN_INCOME` warning,
+  row skipped — never silently kept with a corrupted ISIN). Fixed by making both date-conversion
+  helpers (`parseDate()` in `src/parser/index.ts`, `ibkrDate()` in `src/parser/ibkr.ts`) validate
+  the cell's shape and, via a new shared `isValidCalendarDate()` helper
+  (`src/parser/date-utils.ts`), that it round-trips through a real calendar date — rejecting not
+  just a blank cell but also a syntactically well-formed but calendar-invalid one (e.g. day 32,
+  month 13, Feb 30/Feb 29 on a non-leap year), returning `null` instead of a garbage string for
+  anything that fails either check. Every call site in both parsers — DEGIRO's main transaction
+  rows and its income/withholding candidate rows (dividend/coupon/tax keyword matches on a
+  zero-Quantity row); IBKR's `Trades`, `Dividends`, `Withholding Tax`, and `Interest` sections,
+  all of which carry their own `Date`/`TradeDate` column feeding this exact contract — now skips
+  the row with a new `INVALID_DATE` warning (or, for DEGIRO's income/withholding rows, which have
+  no `section` field to disambiguate them from a main transaction row, `INVALID_DATE_INCOME`)
+  instead of letting the bad string reach `Transaction.date`/`IncomeRow.date`. No public API
+  changed (`DEGIROParser`, `IBKRParser`, `Calculator.calculateGains('LIFO'|'FIFO')`, `Classifier`
+  are all unchanged; `Transaction.date`/`IncomeRow.date` keep their existing `string` type — the
+  parsers now actually honor that type's documented ISO-date contract instead of merely declaring
+  it). New regression tests in
+  `test/regression-invalid-date-poisons-taxyear.test.ts`.
+
 - **`IBKRParser` silently doubled (or otherwise mis-netted) foreign withholding tax when the
   broker corrected or reversed a previously-withheld amount.** `parseWithholdingRow()`
   (`src/parser/ibkr.ts`), which turns `Withholding Tax`-section rows of an IBKR Activity Flex

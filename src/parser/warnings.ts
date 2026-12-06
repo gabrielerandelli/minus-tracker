@@ -38,6 +38,34 @@ export type WarningEntry =
       section?: IBKRSection;
     }
   | { code: "MISSING_ISIN_INCOME"; row: number }
+  | {
+      // The raw Date/TradeDate cell was blank, not 8-digit/DD-MM-YYYY
+      // shaped, or syntactically date-shaped but not a real calendar date
+      // (e.g. month 13, day 32, Feb 30) — i.e. it failed a round-trip
+      // through a real calendar date. Transaction.date/IncomeRow.date are
+      // documented as ISO YYYY-MM-DD (src/types.ts); Calculator derives the
+      // tax year from this field via parseInt(date.slice(0,4)), so a row
+      // that fails this check is skipped here rather than letting a
+      // garbage/NaN-poisoning date string reach Transaction.date. Used for
+      // trade rows (DEGIRO's main Transaction rows, IBKR's Trades section);
+      // see INVALID_DATE_INCOME for DEGIRO's income/withholding candidate
+      // rows, which have no `section` to disambiguate them from a trade row.
+      code: "INVALID_DATE";
+      row: number;
+      value: string;
+      section?: IBKRSection;
+    }
+  | {
+      // Same validation as INVALID_DATE, but for a DEGIRO income or
+      // withholding candidate row (dividend/coupon/tax-withholding keyword
+      // match on a zero/blank-Quantity row) — DEGIRO has no `section` field
+      // to tell these apart from a main transaction row in the warning
+      // output, so (mirroring MISSING_ISIN_INCOME alongside MISSING_ISIN)
+      // this gets its own code instead.
+      code: "INVALID_DATE_INCOME";
+      row: number;
+      value: string;
+    }
   | { code: "ORPHAN_WITHHOLDING"; isin: string; date: string }
   | { code: "UNMATCHED_WITHHOLDING"; row: number; section: IBKRSection }
   | {
@@ -96,6 +124,12 @@ export function warningToEnglish(w: WarningEntry): string {
         : `Row ${w.row}: fee currency blank — assumed ${w.currency} (the trade's own currency)`;
     case "MISSING_ISIN_INCOME":
       return `Row ${w.row}: blank ISIN on income row — skipped`;
+    case "INVALID_DATE":
+      return w.section
+        ? `${w.section} row ${w.row}: invalid date "${w.value}" — skipped`
+        : `Row ${w.row}: invalid date "${w.value}" — skipped`;
+    case "INVALID_DATE_INCOME":
+      return `Row ${w.row}: invalid date "${w.value}" on income row — skipped`;
     case "ORPHAN_WITHHOLDING":
       return `Withholding row for ${w.isin} on ${w.date}: no matching income row — skipped`;
     case "UNMATCHED_WITHHOLDING":

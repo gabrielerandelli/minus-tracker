@@ -8,6 +8,7 @@ import {
 import { WarningEntry, warningToEnglish } from "./warnings.js";
 import { checkCsvValidity } from "./validity.js";
 import { parseNumericField } from "./numeric.js";
+import { isValidCalendarDate } from "./date-utils.js";
 import {
   allocateWithholding,
   WithholdingJoinCandidate,
@@ -37,11 +38,24 @@ const TRADES_REQUIRED_COLUMNS = [
   "IBCommissionCurrency",
 ] as const;
 
+const IBKR_DATE_RE = /^(\d{4})(\d{2})(\d{2})$/;
+
 /**
- * Convert an IBKR date "YYYYMMDD" to ISO format "YYYY-MM-DD".
+ * Convert an IBKR date "YYYYMMDD" to ISO format "YYYY-MM-DD", or `null` if
+ * the cell is blank, not exactly 8 digits, or 8 digits but not a real
+ * calendar date (e.g. day 32, month 13, Feb 30). A blank cell used to
+ * produce the literal string "--" with no validation; see date-utils.ts for
+ * why a shape-only (digit-count) check isn't enough either.
  */
-function ibkrDate(yyyymmdd: string): string {
-  return `${yyyymmdd.slice(0, 4)}-${yyyymmdd.slice(4, 6)}-${yyyymmdd.slice(6, 8)}`;
+function ibkrDate(yyyymmdd: string): string | null {
+  const match = IBKR_DATE_RE.exec(yyyymmdd);
+  if (!match) return null;
+  const [, yyyyStr, mmStr, ddStr] = match;
+  const yyyy = Number(yyyyStr);
+  const mm = Number(mmStr);
+  const dd = Number(ddStr);
+  if (!isValidCalendarDate(yyyy, mm, dd)) return null;
+  return `${yyyyStr}-${mmStr}-${ddStr}`;
 }
 
 interface IBKRIncomeCandidate {
@@ -109,8 +123,11 @@ export class IBKRParser implements Parser {
    *         `Trades` section is present but missing a required column (or has
    *         `Data` rows with no `Header` ever seen for it).
    *
-   * Rows with missing ISIN, zero quantity, unsupported currency, or no ECB
-   * rate within 5 calendar days (see lookupRate's MAX_LOOKBACK_DAYS in
+   * Rows with missing ISIN, zero quantity, unsupported currency, an
+   * invalid/malformed date (blank, not 8-digit YYYYMMDD, or not a real
+   * calendar date — in `TradeDate` or, for the `Dividends`/`Withholding
+   * Tax`/`Interest` sections, their own `Date` column), or no ECB rate
+   * within 5 calendar days (see lookupRate's MAX_LOOKBACK_DAYS in
    * src/rates/index.ts) are skipped silently. Inspect `parser.warnings`
    * for details.
    *
@@ -499,7 +516,17 @@ export class IBKRParser implements Parser {
     }
 
     // --- Date ---
-    const isoDate = ibkrDate(get("TradeDate"));
+    const rawDate = get("TradeDate");
+    const isoDate = ibkrDate(rawDate);
+    if (isoDate === null) {
+      this._warningEntries.push({
+        code: "INVALID_DATE",
+        row: rowCounter,
+        value: rawDate,
+        section: "Trades",
+      });
+      return undefined;
+    }
 
     // --- Trade-currency FX ---
     const currency = get("CurrencyPrimary");
@@ -706,7 +733,17 @@ export class IBKRParser implements Parser {
     }
 
     const currency = get("CurrencyPrimary");
-    const isoDate = ibkrDate(get("Date"));
+    const rawDate = get("Date");
+    const isoDate = ibkrDate(rawDate);
+    if (isoDate === null) {
+      this._warningEntries.push({
+        code: "INVALID_DATE",
+        row: rowCounter,
+        value: rawDate,
+        section: "Dividends",
+      });
+      return undefined;
+    }
     const product = get("Description") || get("Symbol");
 
     return {
@@ -745,12 +782,18 @@ export class IBKRParser implements Parser {
    * floored at 0 instead of reporting its magnitude as withheld tax, and a
    * lone debit row — the overwhelmingly common case — is completely
    * unaffected (its net is just itself, same as the old `Math.abs()`).
+   *
+   * Unlike ISIN, `Date` IS validated here (and the row dropped, with a
+   * warning, if it isn't a real calendar date) — it's part of the join key
+   * matched against income rows, and a blank/malformed `Date` would
+   * otherwise either corrupt that key or (same root cause as the `Trades`
+   * section's `TradeDate`) poison a tax-year calculation downstream.
    */
   private parseWithholdingRow(
     row: string[],
     colIndex: Record<string, number>,
     rowCounter: number,
-  ): IBKRWithholdingCandidate {
+  ): IBKRWithholdingCandidate | undefined {
     const get = (col: string): string => {
       const idx = colIndex[col];
       return idx === undefined ? "" : (row[idx] ?? "").trim();
@@ -758,7 +801,17 @@ export class IBKRParser implements Parser {
 
     const isin = get("ISIN");
     const currency = get("CurrencyPrimary");
-    const isoDate = ibkrDate(get("Date"));
+    const rawDate = get("Date");
+    const isoDate = ibkrDate(rawDate);
+    if (isoDate === null) {
+      this._warningEntries.push({
+        code: "INVALID_DATE",
+        row: rowCounter,
+        value: rawDate,
+        section: "Withholding Tax",
+      });
+      return undefined;
+    }
     const rawAmount = parseNumericField(get("Amount"));
     const amount = isNaN(rawAmount) ? 0 : rawAmount;
 
@@ -800,7 +853,17 @@ export class IBKRParser implements Parser {
     }
 
     const currency = get("CurrencyPrimary");
-    const isoDate = ibkrDate(get("Date"));
+    const rawDate = get("Date");
+    const isoDate = ibkrDate(rawDate);
+    if (isoDate === null) {
+      this._warningEntries.push({
+        code: "INVALID_DATE",
+        row: rowCounter,
+        value: rawDate,
+        section: "Interest",
+      });
+      return undefined;
+    }
     const product = get("Description") || get("Symbol");
 
     return {
